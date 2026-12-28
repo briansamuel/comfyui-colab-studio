@@ -272,7 +272,7 @@ def wildcard_delete(name):
 DOWNLOADS = []
 DOWNLOAD_IDS = itertools.count(1)
 DOWNLOAD_LOCK = threading.Lock()
-TOKEN_HOSTS = {"civitai": ("civitai.com",), "hf": ("huggingface.co", "hf.co")}
+TOKEN_HOSTS = {"civitai": ("civitai.com", "civitai.red"), "hf": ("huggingface.co", "hf.co")}
 MODEL_SUFFIXES = (".safetensors", ".ckpt", ".pt", ".pth", ".gguf", ".sft", ".bin")
 
 
@@ -294,7 +294,7 @@ def resolve_url(url):
     if hf:
         repo, revision, remote = hf.groups()
         return f"https://huggingface.co/{repo}/resolve/{revision}/{remote}", "hf"
-    page = re.match(r"https?://civitai\.com/models/(\d+)", url)
+    page = re.match(r"https?://civitai\.(?:com|red)/models/(\d+)", url)
     if page:
         version = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("modelVersionId")
         if not version:
