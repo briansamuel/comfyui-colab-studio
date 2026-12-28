@@ -7,6 +7,7 @@ const TABS = {
   edit: { title: 'Sửa ảnh', load: () => import('./edit.js') },
   video: { title: 'Video H3', load: () => import('./video.js') },
   storyboard: { title: 'Storyboard', frame: 'studio/storyboard/studio.html' },
+  swap: { title: 'Motion · Swap', load: () => import('./swap.js') },
   upscale: { title: 'Upscale', load: () => import('./upscale.js') },
   history: { title: 'Lịch sử · PNG Info', load: () => import('./history.js') },
   tools: { title: 'Wildcards · Tải model', load: () => import('./tools.js') },

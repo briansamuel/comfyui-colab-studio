@@ -237,7 +237,7 @@ class Runner(threading.Thread):
                 task["error"] = message
                 task["finished"] = time.time()
                 outputs = len(task["images"])
-                what = "video" if task["kind"] in ("video", "vupscale") else "ảnh"
+                what = "video" if task["kind"] in ("video", "vupscale", "vswap") else "ảnh"
                 label = f"#{number} {task['name']}" if task["origin"] == "autotask" else f"{LABEL.get(task['model'], '')} · {task['name']}"
                 if status == "done":
                     add_event("task_done", "Task hoàn tất", f"{label} · {outputs} {what}", task_id)

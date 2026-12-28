@@ -2,7 +2,7 @@
 import { $, attempt, esc, fmtSize, handoff, icon, isVideo, lightbox, pngText, readMeta, sapi, takeHandoff, thumbImg, thumbUrl, toInput, toast, viewUrl } from './common.js';
 
 const PAGE = 60;
-const KIND_TAB = { t2i: 'create', edit: 'edit', video: 'video', upscale: 'upscale', vupscale: 'upscale' };
+const KIND_TAB = { t2i: 'create', edit: 'edit', video: 'video', upscale: 'upscale', vupscale: 'upscale', vswap: 'swap' };
 const H = { items: [], total: 0, folders: {}, dates: [], kind: '', folder: '', q: '', sel: null, meta: null, local: null, armed: false };
 let root;
 const keyOf = (f) => f && `${f.subfolder || ''}/${f.filename}`;

@@ -209,6 +209,8 @@ KINDS = {
     "upscale": (("esrgan",), "esrgan"),
     # Video vào → video ra: upscale SeedVR2 · sửa mặt H3 (Face Refine)
     "vupscale": (("seedvr2", "h3face"), "seedvr2"),
+    # Video + ảnh → video với TARA: Motion Transfer v2.0 (chuyển động của video sang nhân vật trong ảnh) · Universal Swap (thay người / vật)
+    "vswap": (("h3mt", "h3swap"), "h3mt"),
 }
 FACE_SELECT = ("largest_face", "centre_most", "left_most", "right_most", "smallest_face")
 SAMPLERS = ("", "euler/simple", "res_multistep/simple", "dpmpp_2m/karras", "er_sde/simple", "euler_ancestral/simple")
@@ -323,6 +325,22 @@ def clean_task(raw, keep_status=False):
             "select": extra.get("select") if extra.get("select") in FACE_SELECT else "largest_face",
             "cuts": bool(extra.get("cuts")),
             "lipsync": extra.get("lipsync") is not False,
+            # TARA (Motion Transfer · Swap · Face Refine thử nghiệm): độ bám nhịp · bỏ bớt token ảnh tham chiếu (cần Sage Triton)
+            "tara": to_float(extra.get("tara"), 2.0 if raw.get("model") == "h3swap" else 0.0, 0, 4)
+            if raw.get("kind") == "vswap" else bool(extra.get("tara")),
+            "token_drop": to_float(extra.get("token_drop"), 0, 0, 0.7),
+            # Motion Transfer: cạnh dài · tách nền ảnh · Qwen3.5 viết prompt · chỉ chuyển động (giữ trang phục ảnh) · lượt sửa LMS
+            "side": to_int(extra.get("side"), 1024, 512, 1280) // 32 * 32,
+            "rmbg": extra.get("rmbg") is not False,
+            "enhance": extra.get("enhance") is not False,
+            "motion_only": bool(extra.get("motion_only")),
+            "repair": bool(extra.get("repair")),
+            "start": to_float(extra.get("start"), 0, 0, 3600),
+            # Swap: diện tích khung (MP) · tách cảnh cắt · JEPA Guider · lề vùng thay · độ giữ vùng cũ
+            "mp": to_float(extra.get("mp"), 0.25, 0.1, 1.0),
+            "jepa": extra.get("jepa") is not False,
+            "margin": to_int(extra.get("margin"), 1, 1, 6),
+            "mass": to_float(extra.get("mass"), 0.15, 0, 1),
         },
         "subfolder": str(raw.get("subfolder") or "").strip(),
         "status": "queued", "runs_done": 0, "images": [], "seeds": [], "error": "",

@@ -1,8 +1,8 @@
 // Tab Hàng đợi: việc của Comfy Studio + Auto Task (chạy nền trên server) và hàng đợi gốc của ComfyUI.
 import { $, S, api, attempt, comfy, esc, fmtTime, icon, onState, tasks } from './common.js';
 
-const KIND = { t2i: 'Tạo ảnh', edit: 'Sửa ảnh', video: 'Video', upscale: 'Upscale', vupscale: 'Video (upscale / sửa mặt)' };
-const MODEL = { krea2: 'Krea2 Turbo', krea2c: 'Krea2 ckpt', zimg: 'Z-Image', qwen21: 'Qwen 2.1', qwenimg: 'Qwen-Image', qwen2511: 'Qwen Edit 2511', qwen21e: 'Qwen 2.1 Edit', krea2e: 'Krea2 Edit', h3r2v: 'H3 R2V', h3fl2v: 'H3 khung đầu/cuối', esrgan: 'ESRGAN', seedvr2: 'SeedVR2', h3face: 'H3 Face Refine' };
+const KIND = { t2i: 'Tạo ảnh', edit: 'Sửa ảnh', video: 'Video', upscale: 'Upscale', vupscale: 'Video (upscale / sửa mặt)', vswap: 'Video (motion / swap)' };
+const MODEL = { krea2: 'Krea2 Turbo', krea2c: 'Krea2 ckpt', zimg: 'Z-Image', qwen21: 'Qwen 2.1', qwenimg: 'Qwen-Image', qwen2511: 'Qwen Edit 2511', qwen21e: 'Qwen 2.1 Edit', krea2e: 'Krea2 Edit', h3r2v: 'H3 R2V', h3fl2v: 'H3 khung đầu/cuối', esrgan: 'ESRGAN', seedvr2: 'SeedVR2', h3face: 'H3 Face Refine', h3mt: 'H3 Motion Transfer', h3swap: 'H3 Swap' };
 const STATUS = { queued: 'Chờ', running: 'Đang chạy', done: 'Xong', error: 'Lỗi', stopped: 'Đã huỷ' };
 const Q = { filter: 'active', comfy: null, armed: {}, visible: false };
 let root, timer;
@@ -42,7 +42,7 @@ function render() {
   <div class="grp"><div class="row" style="flex-wrap:wrap">
     <div style="flex:1;min-width:220px"><span class="rk">${r.running ? (r.oneshot ? 'Đang chạy việc của Studio' : 'Đang chạy hàng đợi') : 'Đang nghỉ'}</span>
       <div style="font-size:17px;font-weight:700">${cur ? esc(`${KIND[cur.kind]} · ${MODEL[cur.model] || cur.model} · ${cur.name}`) : r.running ? 'Đang chuẩn bị việc tiếp theo…' : `${lists.active.length} việc đang chờ`}</div>
-      ${cur ? `<span class="note">${cur.kind === 'video' || cur.kind === 'vupscale' ? `${cur.images.length}/${cur.count} video` : `${Math.min(cur.runs_done * cur.size, cur.size * cur.count)}/${cur.size * cur.count} ảnh`}${r.step_max ? ` · bước ${r.step}/${r.step_max}` : ''} · ${fmtTime(cur.elapsed)}</span>` : ''}</div>
+      ${cur ? `<span class="note">${['video', 'vupscale', 'vswap'].includes(cur.kind) ? `${cur.images.length}/${cur.count} video` : `${Math.min(cur.runs_done * cur.size, cur.size * cur.count)}/${cur.size * cur.count} ảnh`}${r.step_max ? ` · bước ${r.step}/${r.step_max}` : ''} · ${fmtTime(cur.elapsed)}</span>` : ''}</div>
     ${r.running ? `<button class="btn ${r.stop_after ? 'primary' : ''}" data-q="stopAfter">${r.stop_after ? 'Sẽ dừng sau việc này ✓' : 'Dừng sau việc này'}</button><button class="btn danger ${Q.armed.cancel ? 'armed' : ''}" data-q="cancel">${Q.armed.cancel ? 'Bấm lần nữa để huỷ' : 'Huỷ ngay'}</button>`
       : `<button class="btn primary" data-q="start" ${lists.active.length ? '' : 'disabled'}>${icon('play', 16)}Chạy ${lists.active.length} việc đang chờ</button>`}
   </div>
@@ -55,7 +55,7 @@ function render() {
     ${shown.slice(0, 300).map((t) => `<tr><td><b>${esc(KIND[t.kind])}</b> · ${esc(MODEL[t.model] || t.model)}<div class="note">${t.origin === 'studio' ? 'Studio' : 'Auto Task'}${pr.has(t.id) ? ` · ưu tiên #${pr.get(t.id)}` : ''} · ${esc(t.name)}</div></td>
       <td style="max-width:360px"><p class="rprompt">${esc(t.prompt || t.inputs.join(', ') || '—')}</p>${t.error ? `<p class="rerr">${esc(t.error)}</p>` : ''}</td>
       <td>${t.loras.map(([n, w]) => `<span class="chip">${esc(n.split('/').pop().replace(/\.safetensors$/, ''))} ${esc(w)}</span>`).join('') || '<span class="note">—</span>'}</td>
-      <td><span class="badge s-${t.status}">${STATUS[t.status]}</span><div class="note">${t.kind === 'video' || t.kind === 'vupscale' ? `${t.images.length}/${t.count} video` : `${Math.min(t.runs_done * t.size, t.size * t.count)}/${t.size * t.count} ảnh`}${t.elapsed ? ' · ' + fmtTime(t.elapsed) : ''}</div></td>
+      <td><span class="badge s-${t.status}">${STATUS[t.status]}</span><div class="note">${['video', 'vupscale', 'vswap'].includes(t.kind) ? `${t.images.length}/${t.count} video` : `${Math.min(t.runs_done * t.size, t.size * t.count)}/${t.size * t.count} ảnh`}${t.elapsed ? ' · ' + fmtTime(t.elapsed) : ''}</div></td>
       <td style="white-space:nowrap">${t.status === 'running' || t.status === 'queued' ? `<button class="link-btn danger" data-q="stop" data-t="${t.id}">Huỷ</button>` : `<button class="link-btn" data-q="rerun" data-t="${t.id}">Chạy lại</button>`}
         ${t.status !== 'running' ? `<button class="link-btn danger" data-q="del" data-t="${t.id}">${Q.armed['del' + t.id] ? 'Bấm lần nữa' : 'Xoá'}</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="note">Không có việc nào ở mục này.</td></tr>'}
   </tbody></table></div>

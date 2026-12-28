@@ -350,9 +350,9 @@ export async function refreshOptions() {
 const STATUS = { queued: 'Chờ', running: 'Đang chạy', done: 'Xong', error: 'Lỗi', stopped: 'Đã huỷ' };
 
 export function taskStats(t) {
-  const out = [[t.kind === 'video' || t.kind === 'vupscale' ? 'Khung' : 'Kích thước', `${t.width}×${t.height}`]];
+  const out = [[['video', 'vupscale', 'vswap'].includes(t.kind) ? 'Khung' : 'Kích thước', `${t.width}×${t.height}`]];
   if (t.kind === 'video') out.push(['Thời lượng', `${t.extra.seconds}s`]);
-  if (!['upscale', 'vupscale'].includes(t.kind)) out.push(['Steps', t.steps], ['CFG', t.cfg]);
+  if (!['upscale', 'vupscale', 'vswap'].includes(t.kind)) out.push(['Steps', t.steps], ['CFG', t.cfg]);
   out.push(['Seed', t.seeds.length ? t.seeds.slice(-2).join(', ') : t.seed < 0 ? 'ngẫu nhiên' : t.seed]);
   if (t.count > 1 || t.size > 1) out.push(['Batch', `${t.size} × ${t.count}`]);
   if (t.hires?.on && t.kind === 't2i') out.push(['HiRes', `${t.hires.model.replace(/\.(pth|safetensors)$/, '')} ${t.hires.factor}x`]);
@@ -413,7 +413,7 @@ export function resultsPanel(el, { kinds, label, actions = [], reuse }) {
       <a class="btn sm" href="${esc(viewUrl(file))}" download="${esc(file.filename)}">${icon('download', 15)}Tải</a></div></div>`
       : `<div class="viewer empty">${running ? `<div class="spinner"></div><b>Đang tạo…</b><span>${esc(running.name)}</span>` : `<b>${esc(label)}</b><span>Kết quả hiện ở đây. Kéo ảnh nhỏ vào ô ảnh vào của tab khác để dùng tiếp.</span>`}</div>`;
     const rows = list.slice(0, 60).map((t) => {
-      const tot = t.kind === 'video' || t.kind === 'vupscale' ? t.count : t.size * t.count;
+      const tot = ['video', 'vupscale', 'vswap'].includes(t.kind) ? t.count : t.size * t.count;
       const prog = t.status === 'running' ? (r.step_max ? ` · bước ${r.step}/${r.step_max}` : '') : '';
       const thumbs = t.images.map((img, i) => `<button class="th ${task && t.id === task.id && img === file ? 'on' : ''}" data-r="pick" data-t="${t.id}" data-i="${i}" draggable="true" data-file="${esc(JSON.stringify(img))}" aria-label="Xem kết quả ${i + 1}">${thumbImg(img, 320, 'loading="lazy"')}${isVideo(img.filename) ? icon('film', 14) : ''}</button>`).join('');
       const pending = Math.max(0, tot - t.images.length);
@@ -499,7 +499,7 @@ async function inflate(data) {
 
 const num = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? undefined : Number(v));
 const str = (v) => (typeof v === 'string' ? v : v == null || typeof v === 'object' ? '' : String(v));
-const KINDS = ['t2i', 'edit', 'video', 'upscale', 'vupscale'];
+const KINDS = ['t2i', 'edit', 'video', 'upscale', 'vupscale', 'vswap'];
 /** Làm sạch metadata đọc từ file (có thể do người khác tạo): không để giá trị lạ lọt vào form / HTML. */
 export function cleanMeta(m) {
   if (!m || typeof m !== 'object') return null;

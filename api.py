@@ -156,7 +156,7 @@ def register_routes():
             task = clean_task(raw)
             if task["kind"] in ("t2i",) and not task["prompt"]:
                 continue
-            if task["kind"] in ("edit", "upscale", "vupscale") and not task["inputs"]:
+            if task["kind"] in ("edit", "upscale", "vupscale", "vswap") and not task["inputs"]:
                 continue
             incoming.append(task)
         with LOCK:

@@ -136,6 +136,7 @@ const ACTIONS = [
     toast('ok', 'Đã thêm khung cuối vào ảnh vào', r.name);
   } },
   { id: 'vup', label: 'Upscale video', icon: 'zoom', run: (file) => handoff('upscale', { file }) },
+  { id: 'swap', label: 'Motion / Swap', icon: 'film', run: (file) => handoff('swap', { file }) },
   // Face Refine: mang theo ảnh nhân vật + prompt của chính video này
   { id: 'face', label: 'Sửa mặt', icon: 'wand', run: async (file, task) => {
     const n = await attempt(() => toInput(file));

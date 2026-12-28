@@ -29,7 +29,7 @@ HINT = {
     "krea2": "KREA2", "krea2c": "KREA2", "krea2e": "KREA2_EDIT", "zimg": "Z_IMAGE_TURBO", "qwen21": "QWEN_IMAGE_21",
     "qwen21e": "QWEN_IMAGE_21", "qwen2511": "QWEN_EDIT_2511", "qwenimg": "QWEN_EDIT_2511 + QWEN_MODEL_DIR",
     "h3r2v": "H3_FAST_OMNI", "h3fl2v": "H3_FL2V", "seedvr2": "SEEDVR2", "esrgan": "UPSCALERS / UPSCALER_PACK",
-    "h3face": "H3_FACE_REFINE",
+    "h3face": "H3_FACE_REFINE", "h3mt": "H3_MOTION_TRANSFER", "h3swap": "H3_SWAP",
 }
 
 
@@ -285,6 +285,34 @@ def prompt_node():
         return False
 
 
+def tara_status():
+    # Motion Transfer v2.0 + Universal Swap: node TARA-H3 / VHS / RMBG, model ref2va, LoRA, Qwen3.5 viết prompt, taeh3 cho JEPA Guider
+    loras = files("loras")
+    have = lambda name, names: bool(resolve(name, names))
+    return {
+        "nodes": node_available("TARAH3TemporalAlignment") and node_available("TARAH3FitVideo") and node_available("VHS_LoadVideoFFmpeg"),
+        "swap_nodes": node_available("LFH3SwapRoles") and node_available("LFH3VJepa2WhereMap") and node_available("LFH3LocalMassControl"),
+        "jepa": node_available("TARAH3JEPAGuider") and have("taeh3.safetensors", files("vae_approx")),
+        "rmbg": node_available("BiRefNetRMBG"),
+        "enhancer": first_of(["qwen3.5_9b_w4a8_gptq.safetensors", "qwen3.5_9b_int8_convrot.safetensors"], text_encoders()) or "",
+        "token_drop": sage_triton(),
+        "ref2va": have("minimax_h3_ref2va_pruned_int8_convrot.safetensors", files("diffusion_models")),
+        "pika": have("pika_h3_flex_ref2va_v1_bf16", loras),
+        "mt_lora": have("minimax_h3_motion_transfer_v2.0_ref2va_fro99", loras),
+        "repair": have("minimax_h3_lms_v1.0_repair_fro99", loras),
+    }
+
+
+def sage_triton():
+    # TARA token drop cần sageattention.triton (Cell 2 V8 chép từ SageAttention 2)
+    try:
+        import importlib.util
+
+        return importlib.util.find_spec("sageattention.triton") is not None
+    except Exception:
+        return False
+
+
 def options_payload():
     unets = files("diffusion_models")
     upscalers = files("upscale_models")
@@ -315,6 +343,7 @@ def options_payload():
                     "upscalers": h3_latent_upscalers()},
         # Face Refine: node ComfyUI-H3-FaceRefine + khoá tiếng + model dò mặt + model H3 FL2VA
         "face_refine": face_refine_status(),
+        "tara": tara_status(),
     }
 
 

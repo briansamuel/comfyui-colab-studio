@@ -1,11 +1,14 @@
 # Comfy Studio — dựng workflow (API format) cho một lượt chạy của task.
 # Graph theo đúng các workflow của notebook V7 (Cell 5–8) và template chính thức ComfyUI (H3 FL2V / I2V / T2V).
+import functools
+import json
+import os
 import re
 
 from .core import CONFIG, H3_FOLDERS, KREA_FOLDERS, QWEN_FOLDERS, ZIMAGE_FOLDERS
 from .library import (
     HINT, OFFICIAL, face_detectors, files, first_of, gguf_files, h3_latent_upscalers, is_fasth3, krea_checkpoints,
-    node_available, official_file, prompt_node, qwen_checkpoints, resolve, text_encoders,
+    node_available, node_options, official_file, prompt_node, qwen_checkpoints, resolve, text_encoders,
 )
 
 
@@ -38,12 +41,13 @@ WORKFLOW = {
     "krea2": "Krea2", "krea2c": "Krea2", "zimg": "ZImage", "qwen21": "Qwen21", "qwenimg": "QwenImage",
     "qwen2511": "QwenEdit", "qwen21e": "Qwen21", "krea2e": "Krea2Edit", "h3r2v": "H3", "h3fl2v": "H3",
     "esrgan": "Upscale", "seedvr2": "Upscale", "h3face": "FaceRefine",
+    "h3mt": "MotionTransfer", "h3swap": "VideoSwap",
 }
 LABEL = {
     "krea2": "Krea2 Turbo", "krea2c": "Krea2 Checkpoint", "zimg": "Z-Image Turbo", "qwen21": "Qwen Image 2.1",
     "qwenimg": "Qwen-Image", "qwen2511": "Qwen Image Edit 2511", "qwen21e": "Qwen Image 2.1 Edit", "krea2e": "Krea2 Edit",
     "h3r2v": "MiniMax H3 R2V (FastH3 Omni)", "h3fl2v": "MiniMax H3 khung đầu/cuối", "esrgan": "Upscale ảnh", "seedvr2": "SeedVR2",
-    "h3face": "Sửa mặt H3 (Face Refine)",
+    "h3face": "Sửa mặt H3 (Face Refine)", "h3mt": "H3 Motion Transfer v2.0 + TARA", "h3swap": "H3 Universal Swap + TARA",
 }
 QWEN21_TURBO_SIGMAS = "1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0"
 QWEN_EDIT_MODES = {
@@ -566,6 +570,10 @@ def face_refine(graph, task, seed):
     refs = {f"ref_images.ref_image_{index}": image for index, image in enumerate(load_images(graph, task["inputs"][1:5], "Picture"))}         if len(task["inputs"]) > 1 else {}
     if lipsync:
         refs["ref_audios.ref_audio_0"] = audio
+    if extra.get("tara") and node_available("TARAH3TemporalAlignment"):
+        # Thử nghiệm: đưa chính video mặt đã cắt làm <Video 1>, TARA khoá nhịp từng khung theo nó (giảm nháy mặt giữa các khung)
+        refs["ref_videos.ref_video_0"] = out(track, 0)
+        model = tara_model(graph, model, {"tara": 1.0, "token_drop": 0}, reference=out(track, 0))
     # Cỡ khung và số frame lấy từ node cắt mặt để latent khớp với ảnh cắt
     cond = graph.add("MiniMaxH3ReferenceToVideo", title="Prompt + Picture", clip=out(clip), vae=out(video_vae), audio_vae=out(audio_vae),
                      prompt=text, width=out(track, 4), height=out(track, 5), length=out(track, 6), ref_image_size="match", **refs)
@@ -592,11 +600,259 @@ def face_refine(graph, task, seed):
     save_video(graph, task, out(stitched), audio, fps)
 
 
+# ---------------------------------------------------------
+# VIDEO → VIDEO VỚI TARA (Motion Transfer v2.0 · Universal Swap)
+# ---------------------------------------------------------
+
+REF2VA = "minimax_h3_ref2va_pruned_int8_convrot.safetensors"
+PIKA_FLEX = "pika_h3_flex_ref2va_v1_bf16"
+MT_LORA = "minimax_h3_motion_transfer_v2.0_ref2va_fro99"
+REPAIR_LORA = "minimax_h3_lms_v1.0_repair_fro99"
+ENHANCERS = ["qwen3.5_9b_w4a8_gptq.safetensors", "qwen3.5_9b_int8_convrot.safetensors"]
+SWAP_SIGMAS = "1.0, 0.972973, 0.923077, 0.8, 0.571429, 0.333333, 0.0"
+
+
+@functools.lru_cache(maxsize=1)
+def mt_resources():
+    # Prompt hệ thống + tham số của workflow Motion Transfer v2.0 (Alissonerdx), tách sẵn trong resources/
+    with open(os.path.join(os.path.dirname(__file__), "resources", "motion_transfer_v2.json"), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def combo(class_type, name, want, fallback=None):
+    # Giá trị combo theo bản node đang cài (bản cũ thiếu lựa chọn mới thì lấy lựa chọn đầu / fallback)
+    options = node_options(class_type, name)
+    if not options or want in options:
+        return want
+    return fallback if fallback in options else options[0]
+
+
+def probe_video(name):
+    # Cỡ khung + có tiếng hay không của video vào (đọc header bằng PyAV của ComfyUI); lỗi thì đoán 16:9 có tiếng
+    try:
+        import av
+        import folder_paths
+
+        with av.open(folder_paths.get_annotated_filepath(name)) as container:
+            stream = container.streams.video[0]
+            return stream.codec_context.width, stream.codec_context.height, bool(container.streams.audio)
+    except Exception:
+        return 1920, 1080, True
+
+
+def fit_megapixels(name, max_side):
+    width, height, _ = probe_video(name)
+    scale = max_side / max(width, height, 1)
+    return round(max(0.05, width * height * scale * scale / 1e6), 3)
+
+
+def tara_model(graph, model, extra, reference=None, **override):
+    # TARA: bám nhịp chuyển động của <Video 1>; strength 0 vẫn giữ đường attention nhanh của TARA (đã đo nhanh hơn ~35%)
+    node = "TARAH3TemporalAlignment"
+    drop = float(extra.get("token_drop") or 0)
+    inputs = dict(
+        motion_video_index=1, strength=float(extra.get("tara", 0)), window_seconds=0.2, falloff_seconds=0.25, max_penalty=10.0,
+        attention_backend=combo(node, "attention_backend", "auto (fastest)"), structure_guidance=1.0, structure_sigma_min=0.0,
+        strength_scale="fixed", bias_preset="full", bias_block_start=0, bias_block_end=99, bias_sigma_min=0.0,
+        reference_token_drop=drop, reference_mode=combo(node, "reference_mode", "redistribute (any LoRA)"), reference_mass=0.8,
+        # Bỏ token ảnh tham chiếu cần attention dày + kernel Triton của Sage (Cell 2 V8 đã cài)
+        sparse_attention=combo(node, "sparse_attention", "off (dense)" if drop > 0 else "auto"),
+        temporal_pruning=combo(node, "temporal_pruning", "off"),
+    )
+    inputs.update(override)
+    if reference is not None:
+        inputs["reference_frames"] = reference
+    return out(graph.add(node, title="TARA", model=model, **inputs))
+
+
+def h3_av_loaders(graph, key):
+    clip = graph.add("CLIPLoader", clip_name=need(["qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"],
+                                                  text_encoders(), "text encoder H3", key), type="minimax", device="default")
+    video_vae = graph.add("VAELoader", vae_name=need(["minimax_h3_video_vae_fp16.safetensors", "minimax_h3_video_vae_int8_convrot.safetensors"],
+                                                     files("vae"), "VAE video H3", key))
+    audio_vae = graph.add("VAELoader", vae_name=need("minimax_h3_audio_vae_fp32.safetensors", files("vae"), "VAE audio H3", key))
+    return clip, video_vae, audio_vae
+
+
+def guide_video(graph, task, max_side, title):
+    # Video mẫu → 24 fps, cắt theo số giây → thu về max_side (bội 32) và lưới 17k+5 khung; tiếng gốc (hoặc im lặng)
+    extra = task["extra"]
+    name = task["inputs"][0]
+    cap = max(5, round(extra["seconds"] * 24))
+    load = graph.add("VHS_LoadVideoFFmpeg", title=title, video=name, force_rate=24.0, custom_width=0, custom_height=0,
+                     frame_load_cap=cap + (5 - cap % 17) % 17, start_time=float(extra.get("start") or 0), format="None")
+    fit = graph.add("TARAH3FitVideo", title="Khung video (17k+5)", images=out(load, 0), megapixels=fit_megapixels(name, max_side), multiple=32)
+    if probe_video(name)[2]:
+        audio = out(load, 2)
+    else:
+        audio = out(graph.add("EmptyAudio", duration=round(cap / 24, 2), sample_rate=44100, channels=2))
+    return fit, audio
+
+
+def need_nodes(names, hint):
+    absent = [name for name in names if not node_available(name)]
+    if absent:
+        raise BuildError(f"Chưa có node {', '.join(absent)}: {hint}")
+
+
+def text_generate(graph, clip, prompt_text, system, res, images=(), video=None, max_length=None):
+    params = dict(res["generate"])
+    if max_length:
+        params["max_length"] = max_length
+    media = {f"images.image{index}": image for index, image in enumerate(images, start=1)}
+    if video is not None:
+        media["videos.video1"] = video
+    node = graph.add("TextGenerateV2", clip=clip, prompt=prompt_text, system_prompt=system, **params, **media)
+    return out(graph.add("RegexReplace", string=out(node), regex_pattern=res["trim_regex"], replace="", case_insensitive=True,
+                         multiline=False, dotall=False, count=0))
+
+
+def motion_prompt(graph, task, refs, video, res):
+    # Viết prompt motion_transfer như workflow v2.0: Qwen3.5 9B đọc ảnh (catalog) + video (quan sát chuyển động) → ghép prompt
+    extra = task["extra"]
+    only = "_motion_only" if extra.get("motion_only") else ""
+    enhancer = first_of(ENHANCERS, text_encoders())
+    if not extra.get("enhance", True) or not enhancer or not node_available("TextGenerateV2"):
+        return task["prompt"]
+    clip = out(graph.add("CLIPLoader", title="Qwen3.5 9B (viết prompt)", clip_name=enhancer, type="minimax", device="default"))
+    user = task["prompt"]
+    catalog = text_generate(graph, clip, res["catalog_prefix"] + user, res["catalog_system"], res, images=refs)
+    observed = text_generate(graph, clip, res["observe_prompt"], res["observe_system" + only], res, video=video, max_length=1024)
+    concat = lambda a, b, d="": out(graph.add("StringConcatenate", string_a=a, string_b=b, delimiter=d))
+    request = concat(concat(concat(res["retarget_prefix"], catalog), observed, res["observations_delimiter"]), user, res["user_delimiter"])
+    final = text_generate(graph, clip, request, res["retarget_system" + only], res)
+    return concat(final, res["final_suffix" + only])
+
+
+def motion_transfer(graph, task, seed):
+    # MiniMax H3 Motion Transfer v2.0 + TARA: <Video 1> cho chuyển động, <Picture N> cho người / trang phục / cảnh
+    extra = task["extra"]
+    key = "h3mt"
+    prefer = PREFER["h3"]
+    if len(task["inputs"]) < 2:
+        raise BuildError("Motion Transfer cần 1 video mẫu và ít nhất 1 ảnh nhân vật")
+    need_nodes(["TARAH3TemporalAlignment", "TARAH3FitVideo", "VHS_LoadVideoFFmpeg"], "bật H3_MOTION_TRANSFER ở Cell 1, chạy lại Cell 2–3")
+    res = mt_resources()
+
+    fit, audio = guide_video(graph, task, int(extra.get("side") or 1024), "Video mẫu (chuyển động)")
+    frames = out(fit, 0)
+    rmbg = extra.get("rmbg", True) and node_available("BiRefNetRMBG")
+    refs = []
+    for image in load_images(graph, task["inputs"][1:5], "Picture"):
+        if rmbg:
+            image = out(graph.add("BiRefNetRMBG", title="Tách nền ảnh", image=image, **res["rmbg"]))
+        refs.append(out(graph.add("ResizeImageMaskNode", input=image, scale_method="lanczos",
+                                  **{"resize_type": "scale total pixels", "resize_type.megapixels": 0.5})))
+    text = motion_prompt(graph, task, refs, frames, res)
+
+    model = load_model(graph, task["ckpt"] or REF2VA, prefer, "Checkpoint H3 (ref2va)", key)
+    model = out(graph.add("MiniMaxH3SigmaShift", model=model, shift_video=12.0, shift_audio=3.0))
+    model = out(graph.add("ModelAttentionBackend", model=model, attention="comfy kitchen attention"))
+    if node_available("BlockSparseAttention"):
+        model = out(graph.add("BlockSparseAttention", title="Sparse attention (spark)", model=model, **res["sparse"]))
+    if node_available("MiniMaxH3ContextWindows"):
+        model = out(graph.add("MiniMaxH3ContextWindows", model=model, **res["context_windows"]))
+    model = lora_chain(graph, model, [[PIKA_FLEX, 1.0], [MT_LORA, 1.0]] + task["loras"], prefer)
+    base = model
+    model = tara_model(graph, model, extra, reference=frames)
+
+    clip, video_vae, audio_vae = h3_av_loaders(graph, key)
+    size = {"width": out(fit, 1), "height": out(fit, 2), "length": out(fit, 3)}
+    ref_inputs = {f"ref_images.ref_image_{index}": image for index, image in enumerate(refs)}
+    cond = graph.add("MiniMaxH3ReferenceToVideo", title="Prompt + Picture + Video", clip=out(clip), vae=out(video_vae), audio_vae=out(audio_vae),
+                     prompt=text, ref_image_size="match", **size, **ref_inputs, **{"ref_videos.ref_video_0": frames})
+    noise = out(graph.add("RandomNoise", noise_seed=seed))
+    sampler = out(graph.add("KSamplerSelect", sampler_name="euler"))
+    sample = out(graph.add(
+        "SamplerCustomAdvanced", noise=noise, guider=out(graph.add("BasicGuider", model=model, conditioning=out(cond, 0))),
+        sampler=sampler, sigmas=out(graph.add("ManualSigmas", sigmas=res["sigmas"])), latent_image=out(cond, 1),
+    ))
+    video_latent = out(graph.add("LTXVSeparateAVLatent", av_latent=sample), 0)
+    decoded = out(graph.add("VAEDecode", samples=video_latent, vae=out(video_vae)))
+
+    if extra.get("repair") and resolve(REPAIR_LORA, files("loras")) and node_available("MiniMaxH3AddGuide"):
+        # Lượt sửa LMS (4 sigma): vẽ lại nhẹ trên chính video vừa tạo, khoá theo khung hình đã giải mã
+        repair_model = lora_chain(graph, base, [[REPAIR_LORA, 1.0]], prefer)
+        prompt2 = out(graph.add("StringConcatenate", string_a=text, string_b=res["repair_suffix"], delimiter=""))
+        cond2 = graph.add("MiniMaxH3ReferenceToVideo", title="Prompt sửa", clip=out(clip), vae=out(video_vae), audio_vae=out(audio_vae),
+                          prompt=prompt2, ref_image_size="match", **size, **ref_inputs)
+        guide = graph.add("MiniMaxH3AddGuide", positive=out(cond2, 0), latent=sample, vae=out(video_vae), audio_vae=out(audio_vae),
+                          image=decoded, audio=audio, frame_idx=0)
+        sample = out(graph.add(
+            "SamplerCustomAdvanced", noise=noise, guider=out(graph.add("BasicGuider", model=repair_model, conditioning=out(guide, 0))),
+            sampler=sampler, sigmas=out(graph.add("ManualSigmas", sigmas=res["repair_sigmas"])), latent_image=out(guide, 1),
+        ))
+        decoded = out(graph.add("VAEDecode", samples=out(graph.add("LTXVSeparateAVLatent", av_latent=sample), 0), vae=out(video_vae)))
+    save_video(graph, task, decoded, audio, 24.0)
+
+
+def video_swap(graph, task, seed):
+    # TARA Universal Swap (V-JEPA 2): “Transform A into B.” → OWLv2 + V-JEPA 2 tìm A trong từng khung → chỉ vẽ lại vùng đó,
+    # JEPA Guider giữ chuyển động; giữ cảnh, ánh sáng và tiếng gốc
+    extra = task["extra"]
+    key = "h3swap"
+    prefer = PREFER["h3"]
+    if len(task["inputs"]) < 2:
+        raise BuildError("Swap cần 1 video và 1 ảnh của thứ thay vào (Picture 1)")
+    if not task["prompt"].strip():
+        raise BuildError("Chưa có câu lệnh swap, vd. “Transform the woman into <Picture 1>.”")
+    need_nodes(["TARAH3TemporalAlignment", "TARAH3FitVideo", "LFH3SwapRoles", "LFH3VJepa2WhereMap", "LFH3AutoTimedPrompt",
+                "LFH3LocalMassControl", "VHS_LoadVideoFFmpeg"], "bật H3_SWAP ở Cell 1, chạy lại Cell 2–3")
+
+    name = task["inputs"][0]
+    width, height, has_audio = probe_video(name)
+    cap = max(5, round(extra["seconds"] * 24))
+    load = graph.add("VHS_LoadVideoFFmpeg", title="Video gốc", video=name, force_rate=24.0, custom_width=0, custom_height=0,
+                     frame_load_cap=cap + (5 - cap % 17) % 17, start_time=float(extra.get("start") or 0), format="None")
+    fit = graph.add("TARAH3FitVideo", title="Khung video (17k+5)", images=out(load, 0), megapixels=float(extra.get("mp") or 0.25), multiple=32)
+    frames = out(fit, 0)
+    audio = out(load, 2) if has_audio else out(graph.add("EmptyAudio", duration=round(cap / 24, 2), sample_rate=44100, channels=2))
+
+    roles = graph.add("LFH3SwapRoles", title="Câu lệnh swap", instruction=task["prompt"], mode=combo("LFH3SwapRoles", "mode", "contextual"),
+                      source="", replacement="")
+    where = graph.add("LFH3VJepa2WhereMap", title="Tìm vùng cần thay", images=frames, where_prompt=out(roles, 1),
+                      owl_threshold=0.25, sim_threshold=0.56, margin=int(extra.get("margin") or 1), frame_level=False,
+                      owl_model=combo("LFH3VJepa2WhereMap", "owl_model", "google/owlv2-large-patch14-ensemble"), use_predictor_occlusion=False)
+    timed = graph.add("LFH3AutoTimedPrompt", where=out(where), source=out(roles, 1), replacement=out(roles, 2), num_frames=out(fit, 3), fps=24.0)
+
+    model = load_model(graph, task["ckpt"] or REF2VA, prefer, "Checkpoint H3 (ref2va)", key)
+    model = lora_chain(graph, model, [[PIKA_FLEX, 1.0]] + task["loras"], prefer)
+    model = out(graph.add("MiniMaxH3SigmaShift", model=model, shift_video=12.0, shift_audio=3.0))
+    model = tara_model(graph, model, {"tara": extra.get("tara", 2.0), "token_drop": 0}, max_penalty=6.0, reference_mass=1.0)
+    if node_available("TARAH3ShotIsolation"):
+        model = out(graph.add("TARAH3ShotIsolation", model=model, images=frames, cross=0.3 if extra.get("cuts") else 1.0))
+    model = out(graph.add("LFH3LocalMassControl", model=model, where=out(where), inside_mass=float(extra.get("mass") or 0.15), steps="0-3",
+                          first_block=0, last_block=49, auto_scale=True, structure_guidance=1.0, sg_sigma_min=0.3, source=out(roles, 1),
+                          pic_boost=0.0, adaptive_feedback=True, mask_ref_bg=False))
+
+    clip, video_vae, audio_vae = h3_av_loaders(graph, key)
+    refs = {f"ref_images.ref_image_{index}": image for index, image in enumerate(load_images(graph, task["inputs"][1:4], "Picture"))}
+    cond = graph.add("MiniMaxH3ReferenceToVideo", title="Prompt + Picture + Video", clip=out(clip), vae=out(video_vae), audio_vae=out(audio_vae),
+                     prompt=out(timed), width=out(fit, 1), height=out(fit, 2), length=out(fit, 3), ref_image_size="max",
+                     **refs, **{"ref_videos.ref_video_0": frames})
+    taeh3 = first_of(["taeh3.safetensors"], files("vae_approx"))
+    if extra.get("jepa", True) and taeh3 and node_available("TARAH3JEPAGuider"):
+        # JEPA Guider: so đặc trưng V-JEPA 2 của bản nháp (giải mã nhanh bằng taeh3) với video gốc → đẩy chuyển động bám theo
+        guider = graph.add("TARAH3JEPAGuider", title="JEPA Guider", model=model, positive=out(cond, 0), negative=out(cond, 0), cfg=1.0,
+                           images=frames, enabled=True, stick_threshold=0.62, erase_mass=0.02, steps="0-4", where=out(where),
+                           taeh3_name=taeh3, num_guide_frames=16, offload_after_step=False)
+    else:
+        guider = graph.add("BasicGuider", model=model, conditioning=out(cond, 0))
+    sample = out(graph.add(
+        "SamplerCustomAdvanced", noise=out(graph.add("RandomNoise", noise_seed=seed)), guider=out(guider),
+        sampler=out(graph.add("KSamplerSelect", sampler_name="lcm")), sigmas=out(graph.add("ManualSigmas", sigmas=SWAP_SIGMAS)),
+        latent_image=out(cond, 1),
+    ))
+    decoded = out(graph.add("VAEDecode", samples=out(graph.add("LTXVSeparateAVLatent", av_latent=sample), 0), vae=out(video_vae)))
+    save_video(graph, task, decoded, audio, 24.0)
+
+
 BUILDERS = {
     "krea2": krea_or_zimage, "krea2c": krea_or_zimage, "zimg": krea_or_zimage, "qwenimg": qwen_image,
     "qwen21": lambda g, t, s: qwen21(g, t, s, False), "qwen21e": lambda g, t, s: qwen21(g, t, s, True),
     "qwen2511": qwen_edit_2511, "krea2e": krea2_edit, "h3r2v": h3, "h3fl2v": h3,
     "esrgan": upscale, "seedvr2": video_upscale, "h3face": face_refine,
+    "h3mt": motion_transfer, "h3swap": video_swap,
 }
 
 
