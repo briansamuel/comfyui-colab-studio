@@ -13,7 +13,7 @@ const MODELS = [
 const PRESETS = {
   h3mt: [
     ['Giữ trang phục ảnh', 'Replace the person in <Video 1> with <Picture 1>. Keep <Picture 1>\'s face, hair and outfit exactly; follow <Video 1>\'s body motion, timing and camera.'],
-    ['Lấy trang phục video', 'Replace the person in <Video 1> with <Picture 1>\'s face and hair, wearing the outfit from <Video 1>; follow <Video 1>\'s motion and camera exactly.'],
+    ['Lấy trang phục video', 'Replace only the face, hair and accessories of the person in <Video 1> with those of <Picture 1>. The person keeps wearing the exact outfit from <Video 1> in every frame; do not use <Picture 1>\'s clothing. Keep <Video 1>\'s motion, scene and camera.'],
   ],
   h3swap: [
     ['Thay người', 'Transform the woman into <Picture 1>.'],
@@ -129,6 +129,13 @@ function applyTask(t) {
 }
 
 const ACTIONS = [
+  // Prompt Qwen3.5 đã viết (node “Prompt cuối”): đưa vào ô hướng dẫn, tắt viết lại để sửa tay rồi chạy lại
+  { id: 'prompt', label: 'Sửa prompt Qwen đã viết', icon: 'wand', run: (file, task) => {
+    const text = task?.texts?.at(-1);
+    if (!text) return toast('info', 'Task này không có prompt Qwen viết', 'Chỉ có khi bật “Qwen3.5 viết prompt”');
+    applyTask(task); Object.assign(f, { prompt: text, enhance: false }); save(); render();
+    toast('ok', 'Đã đưa prompt Qwen viết vào ô Hướng dẫn', 'Đã tắt viết lại: sửa (vd. trang phục) rồi bấm chạy');
+  } },
   { id: 'again', label: 'Dùng làm video mẫu', icon: 'film', run: async (file) => { const n = await attempt(() => toInput(file)); if (n) { f.video = [n]; save(); render(); } } },
 ];
 

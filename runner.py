@@ -121,7 +121,17 @@ def history_status(prompt_id):
         return "error", [], "ComfyUI báo lỗi"
     if not status.get("completed"):
         return "pending", [], ""
-    return "success", collect_outputs(entry), ""
+    # Thành công: “thông báo” là chữ của node PreviewAny (vd. prompt Qwen3.5 viết cho Motion Transfer)
+    return "success", collect_outputs(entry), collect_texts(entry)
+
+
+def collect_texts(entry):
+    texts = []
+    for output in (entry.get("outputs") or {}).values():
+        for item in output.get("text") or []:
+            if isinstance(item, str) and item.strip():
+                texts.append(item.strip())
+    return "\n\n".join(texts)[:20000]
 
 
 def vanished(prompt_id):
@@ -408,6 +418,8 @@ class Runner(threading.Thread):
                     if task is not None and task["gen"] == gen and task["status"] == "running":
                         task["runs_done"] += 1
                         task["images"] = (task["images"] + outputs)[-400:]
+                        if message:
+                            task["texts"] = (task.get("texts", []) + [message])[-10:]
                         task["seeds"] = (task["seeds"] + [seed])[-200:]
                         touch(task)
                         save()

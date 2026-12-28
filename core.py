@@ -352,7 +352,7 @@ def clean_task(raw, keep_status=False):
         task["name"] = re.split(r"[,\n]", base)[0][:80] or "Task"
 
     if keep_status:
-        for key in ("status", "runs_done", "images", "seeds", "error", "elapsed", "created", "finished", "gen"):
+        for key in ("status", "runs_done", "images", "seeds", "error", "elapsed", "created", "finished", "gen", "texts"):
             if key in raw:
                 task[key] = raw[key]
         if task["status"] not in ("queued", "running", "done", "error", "stopped"):
@@ -362,7 +362,7 @@ def clean_task(raw, keep_status=False):
 
 
 def reset_task(task):
-    task.update(status="queued", runs_done=0, images=[], seeds=[], error="", elapsed=0.0, finished=None,
+    task.update(status="queued", runs_done=0, images=[], seeds=[], texts=[], error="", elapsed=0.0, finished=None,
                 gen=int(task.get("gen", 0)) + 1)
 
 

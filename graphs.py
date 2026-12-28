@@ -720,8 +720,10 @@ def motion_prompt(graph, task, refs, video, res):
     observed = text_generate(graph, clip, res["observe_prompt"], res["observe_system" + only], res, video=video, max_length=1024)
     concat = lambda a, b, d="": out(graph.add("StringConcatenate", string_a=a, string_b=b, delimiter=d))
     request = concat(concat(concat(res["retarget_prefix"], catalog), observed, res["observations_delimiter"]), user, res["user_delimiter"])
-    final = text_generate(graph, clip, request, res["retarget_system" + only], res)
-    return concat(final, res["final_suffix" + only])
+    final = concat(text_generate(graph, clip, request, res["retarget_system" + only], res), res["final_suffix" + only])
+    # Hiện prompt cuối trong kết quả task: sửa rồi chạy lại với “Qwen3.5 viết prompt” tắt
+    graph.add("PreviewAny", title="Prompt cuối", source=final)
+    return final
 
 
 def motion_transfer(graph, task, seed):
