@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comfy Studio</title>
+<link rel="icon" id="favicon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="studio/studio.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#create" aria-label="Comfy Studio — Tạo ảnh">
+    <span class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></span>
+    <span class="brand-tx"><b>Comfy Studio</b><span>ComfyUI Colab V7</span></span>
+  </a>
+  <span class="grow"></span>
+  <a class="pill-link" href="#queue" id="queuePill">Hàng đợi</a>
+  <span class="gpu" id="gpuPill"><i class="dot wait"></i><span>Đang kết nối…</span></span>
+  <button class="icon-btn" id="btnBell" aria-label="Thông báo" title="Thông báo"><span class="bell-ic"></span><span class="dot-count" id="bellDot" hidden></span></button>
+  <a class="icon-btn" id="btnComfy" href="./" target="_blank" rel="noopener" aria-label="Mở ComfyUI" title="Mở giao diện ComfyUI gốc"></a>
+</header>
+<nav class="tabs" aria-label="Các tab" id="tabs">
+  <a href="#create" data-tab="create">Tạo ảnh</a>
+  <a href="#autotask" data-tab="autotask">Auto Task</a>
+  <a href="#edit" data-tab="edit">Sửa ảnh</a>
+  <a href="#video" data-tab="video">Video H3</a>
+  <a href="#storyboard" data-tab="storyboard">Storyboard</a>
+  <a href="#upscale" data-tab="upscale">Upscale</a>
+  <a href="#history" data-tab="history">Lịch sử · PNG Info</a>
+  <a href="#tools" data-tab="tools">Wildcards · Tải model</a>
+  <a href="#models" data-tab="models">Model &amp; LoRA</a>
+  <a href="#queue" data-tab="queue">Hàng đợi</a>
+  <a href="#settings" data-tab="settings">Cài đặt</a>
+</nav>
+<main id="views">
+  <section class="view" data-view="create" hidden></section>
+  <section class="view frame" data-view="autotask" hidden></section>
+  <section class="view" data-view="edit" hidden></section>
+  <section class="view" data-view="video" hidden></section>
+  <section class="view frame" data-view="storyboard" hidden></section>
+  <section class="view" data-view="upscale" hidden></section>
+  <section class="view" data-view="history" hidden></section>
+  <section class="view" data-view="tools" hidden></section>
+  <section class="view" data-view="models" hidden></section>
+  <section class="view" data-view="queue" hidden></section>
+  <section class="view" data-view="settings" hidden></section>
+</main>
+<div class="bell-panel" id="bellPanel" hidden role="dialog" aria-label="Thông báo"></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script type="module" src="studio/app.js"></script>
+</body>
+</html>

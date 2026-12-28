@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Storyboard Studio</title>
+  <link rel="icon" href="icons/icon32.png" />
+  <link rel="stylesheet" href="studio.css" />
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="#projects" aria-label="Storyboard Studio — Dự án">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#F5A524" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z"/><path d="m6.2 5.3 3.1 3.9"/><path d="m12.4 3.4 3.1 4"/><path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+      <span>Storyboard Studio</span>
+    </a>
+    <nav aria-label="Điều hướng chính" class="nav-links">
+      <a href="#projects" data-route="projects">Dự án</a>
+      <a href="#board" data-route="board">Storyboard</a>
+      <a href="#assets" data-route="assets">Kho Assets</a>
+      <a href="#studio" data-route="studio">Studio</a>
+      <a href="#connections" data-route="connections">Kết nối API</a>
+    </nav>
+    <span class="grow"></span>
+    <div id="conn-pills" class="pills" aria-live="polite"></div>
+  </header>
+
+  <main id="view" class="view"></main>
+
+  <!-- Hộp thoại -->
+  <dialog id="dlg-new" class="dlg dlg-wide"><form method="dialog" id="new-form"></form></dialog>
+  <dialog id="dlg-split" class="dlg"><form method="dialog" id="split-form"></form></dialog>
+  <dialog id="dlg-picker" class="dlg dlg-wide">
+    <form method="dialog" class="dlg-body">
+      <header class="dlg-head"><h2 id="picker-title">Thư viện ComfyUI input</h2><button class="icon-btn" value="cancel" aria-label="Đóng" data-icon="x"></button></header>
+      <input id="picker-filter" class="input" placeholder="Lọc theo tên file…" aria-label="Lọc theo tên file" />
+      <div id="picker-grid" class="picker-grid"></div>
+      <footer class="dlg-foot"><span id="picker-count" class="hint"></span><button class="btn btn-ghost" value="cancel">Huỷ</button><button id="picker-ok" class="btn btn-cta" value="ok">Thêm</button></footer>
+    </form>
+  </dialog>
+  <dialog id="dlg-refs" class="dlg">
+    <form method="dialog" class="dlg-body">
+      <header class="dlg-head"><h2>Tham chiếu trong cảnh</h2><button class="icon-btn" value="cancel" aria-label="Đóng" data-icon="x"></button></header>
+      <div id="refs-body" class="refs-body"></div>
+      <footer class="dlg-foot"><button class="btn btn-cta" value="ok">Xong</button></footer>
+    </form>
+  </dialog>
+  <dialog id="dlg-preview" class="dlg">
+    <form method="dialog" class="dlg-body">
+      <header class="dlg-head"><h2>Prompt gửi đi</h2><button class="icon-btn" value="cancel" aria-label="Đóng" data-icon="x"></button></header>
+      <div id="preview-body"></div>
+    </form>
+  </dialog>
+  <dialog id="dlg-viewer" class="dlg dlg-viewer" aria-labelledby="viewer-title">
+    <form method="dialog" class="dlg-body">
+      <header class="dlg-head"><h2 id="viewer-title">Xem lại cảnh</h2><button class="icon-btn" value="cancel" aria-label="Đóng" data-icon="x"></button></header>
+      <div class="viewer">
+        <video id="viewer-video" controls playsinline preload="metadata"></video>
+        <aside id="viewer-side" class="viewer-side"></aside>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="dlg-lightbox" class="lightbox" aria-label="Xem ảnh gốc"><img id="lightbox-img" alt="" /><a id="lightbox-open" class="btn btn-sm" target="_blank" rel="noopener">Mở tab mới</a></dialog>
+  <dialog id="dlg-film" class="dlg">
+    <form method="dialog" class="dlg-body">
+      <header class="dlg-head"><h2>Ghép phim</h2><button class="icon-btn" value="cancel" aria-label="Đóng" data-icon="x"></button></header>
+      <div id="film-body"></div>
+      <footer class="dlg-foot"><button class="btn btn-ghost" value="cancel">Huỷ</button><button id="film-ok" class="btn btn-cta" value="ok">Ghép</button></footer>
+    </form>
+  </dialog>
+
+  <div id="mention-pop" class="mention-pop" role="listbox" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <input id="file-import" type="file" accept=".json,application/json" hidden />
+  <input id="file-local" type="file" multiple hidden />
+  <input id="file-studio" type="file" accept="image/*" multiple hidden />
+
+  <input type="file" id="file-presets" accept=".json,application/json" hidden />
+  <script type="module" src="studio/app.js"></script>
+</body>
+</html>
