@@ -8,7 +8,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 HERE = Path(__file__).parent
 LOCK = threading.RLock()
 
@@ -319,6 +319,9 @@ def clean_task(raw, keep_status=False):
             # FastH3 R2V: SelfLift (bước đầu ở latent nhỏ rồi phóng latent) · tỉ lệ latent nhỏ
             "selflift": extra.get("selflift") is not False,
             "lowres": to_float(extra.get("lowres"), 0.4, 0.25, 1.0),
+            # H3 không phải FastH3 (FL2VA, Ref2VA, checkpoint cộng đồng): INT8 attention + spark 20% · R2V: Qwen tả mặt chèn đầu prompt
+            "sparse": extra.get("sparse") is not False,
+            "face_desc": bool(extra.get("face_desc")),
             # Face Refine: denoise gốc (giảm dần theo cỡ mặt) · khung vẽ lại · chọn mặt · tách cảnh · giữ khẩu hình theo tiếng
             "denoise": to_float(extra.get("denoise"), 0.4, 0.1, 0.8),
             "canvas": 512 if str(extra.get("canvas")) == "512" else 768,

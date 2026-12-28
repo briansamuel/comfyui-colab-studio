@@ -19,11 +19,14 @@ function isFast() {
   if (f.ckpt) return !!(opt.h3_checkpoints || []).find((c) => c.name === f.ckpt)?.fast;
   return !!opt.models?.h3r2v?.fast;
 }
-const stepsFor = () => (isFast() ? FAST_STEPS : f.turbo ? TURBO_STEPS[f.model] : 20);
+// Checkpoint cộng đồng đã gộp turbo (Eros Max, FeiHou Remix): không ghép Turbo LoRA, 8 bước, sampler theo tác giả
+const ckptInfo = () => (f.ckpt ? (S.opt?.h3_checkpoints || []).find((c) => c.name === f.ckpt) : null) || {};
+const stepsFor = () => (isFast() || ckptInfo().baked ? FAST_STEPS : f.turbo ? TURBO_STEPS[f.model] : 20);
 
 const blank = () => ({
   model: 'h3r2v', ckpt: '', prompt: '', inputs: [], first: true, last: false, seconds: 5, aspect: '16:9', mp: 0.4,
   steps: 8, turbo: true, seed: -1, count: 1, loras: [], vup: false, multiplier: 2, color: 'lab', selflift: true, lowres: 0.4,
+  sparse: true, face_desc: true,
 });
 let f = { ...blank(), ...store.get(KEY, {}) };
 let root, panel;
@@ -41,11 +44,12 @@ function form() {
   const models = MODELS.map((m) => ({ ...m, missing: S.opt && !opt.models?.[m.file]?.file }));
   const cur = models.find((m) => m.id === f.model);
   const { width, height } = dims();
-  const ckpts = (opt.h3_checkpoints || []).filter((c) => (f.model === 'h3fl2v') === !!c.fl2v);
+  const ckpts = (opt.h3_checkpoints || []).filter((c) => c.both || (f.model === 'h3fl2v') === !!c.fl2v);
   const r2v = f.model === 'h3r2v';
   const labels = r2v ? f.inputs.map((_, i) => `Picture ${i + 1}`) : [f.first && 'Khung đầu', f.last && 'Khung cuối'].filter(Boolean);
   const maxImgs = r2v ? 9 : (f.first ? 1 : 0) + (f.last ? 1 : 0);
   const fast = isFast();
+  const info = ckptInfo();
   const hf = opt.h3_fast || {};
   const officialName = (ckpts.find((c) => c.official)?.name || (r2v ? 'fasth3_omniref' : 'minimax_h3_fl2va')).replace(/\.safetensors$/, '');
   return `
@@ -63,13 +67,17 @@ function form() {
     <label class="field"><span class="lbl">Mô tả cảnh <small>gửi thẳng cho H3</small></span>
       <textarea class="input prompt-box" rows="5" data-k="prompt" id="vPrompt" placeholder="${r2v ? '<Picture 1> comes to life: gentle camera push-in, natural motion, soft ambient sound, no speech.' : 'Camera slowly dollies forward… mô tả cả âm thanh'}">${esc(f.prompt)}</textarea></label>
     <span class="note">Mô tả cả âm thanh (tiếng sóng, không lời thoại…) vì H3 tạo tiếng cùng video. Wildcard và &lt;lora:…&gt; cũng dùng được.</span>
+    ${r2v ? `<div class="row"><span class="lbl" style="flex:1">Tự tả mặt (Qwen) <small>Qwen3.5 đọc ảnh, chèn nét mặt đặc trưng (kẻ mắt, nốt ruồi, môi, khuyên tai…) vào đầu prompt để giữ mặt · thêm ~30 s</small></span>${switchBtn('face_desc', f.face_desc, 'Tả mặt')}</div>
+      ${f.face_desc && hf.face_desc === false ? '<div class="warn-box">Chưa có Qwen3.5 9B / node TextGenerateV2: bật H3_MOTION_TRANSFER ở Cell 1, chạy lại Cell 2–3. Tạm chạy với prompt gốc.</div>' : ''}` : ''}
   </section>
   <section class="grp"><h3>Video</h3>
     <span class="lbl">Tỉ lệ khung</span>${seg('aspect', Object.keys(ASPECTS).map((a) => [a, a]), f.aspect, 6)}
     <span class="lbl">Độ phân giải</span>${seg('mp', [[0.4, '0,4 MP'], [0.6, '0,6 MP'], [0.8, '0,8 MP'], [1, '1 MP']], f.mp)}
     ${rangeField('seconds', 'Độ dài (giây)', `${frames(f.seconds)} khung · 24 fps`, 2, 15, 1, f.seconds)}
     <div class="total">${width}×${height} · ${f.seconds}s · ${frames(f.seconds)} khung</div>
-    <div class="row"><span class="lbl" style="flex:1">Turbo LoRA <small>${fast ? 'ghép thêm như workflow FastH3 · luôn 8 bước' : `${TURBO_STEPS[f.model]} bước · tắt = 20 bước`}</small></span>${switchBtn('turbo', f.turbo, 'Turbo')}</div>
+    ${info.baked ? `<div class="note">Turbo đã gộp sẵn trong checkpoint: không ghép Turbo LoRA · ${esc(info.profile || '8 bước')}</div>`
+      : `<div class="row"><span class="lbl" style="flex:1">Turbo LoRA <small>${fast ? 'ghép thêm như workflow FastH3 · luôn 8 bước' : `${TURBO_STEPS[f.model]} bước · tắt = 20 bước`}</small></span>${switchBtn('turbo', f.turbo, 'Turbo')}</div>`}
+    ${!fast && hf.sparse !== false ? `<div class="row"><span class="lbl" style="flex:1">Sparse attention <small>INT8 + ${info.profile?.includes('VSA') ? 'VSA 10%' : 'spark 20%'} · video 15 s nhanh ~2,5–3×, hình gần như dense</small></span>${switchBtn('sparse', f.sparse, 'Sparse')}</div>` : ''}
     ${fast ? `<div class="row"><span class="lbl" style="flex:1">SelfLift <small>nửa số bước ở latent nhỏ, phóng latent rồi làm nét ở cỡ thật</small></span>${switchBtn('selflift', f.selflift, 'SelfLift')}</div>
       ${f.selflift ? `<span class="lbl">Latent nháp <small>so với cỡ thật</small></span>${seg('lowres', [[0.4, '0,4 · nhanh nhất'], [0.5, '0,5'], [0.6, '0,6 · giữ chi tiết']], f.lowres)}
         ${hf.selflift === false ? '<div class="warn-box">ComfyUI chưa có node SelfLift: chạy lại Cell 2–3 (bật H3_FAST_OMNI). Tạm chạy 8 bước thường.</div>' : ''}
@@ -100,7 +108,7 @@ function applyParams(p) {
   if (p.model && MODELS.some((m) => m.id === p.model)) {
     Object.assign(f, { model: p.model, ckpt: p.ckpt || '', prompt: p.prompt ?? f.prompt, steps: p.steps || f.steps, seed: p.seed ?? f.seed,
       loras: (p.loras || []).filter(([n]) => !/turbo/i.test(n)).map(([n, w]) => ({ name: n, w })) });
-    if (p.extra) Object.assign(f, { seconds: p.extra.seconds ?? f.seconds, turbo: p.extra.turbo ?? f.turbo, first: p.extra.first ?? f.first, last: p.extra.last ?? f.last, vup: p.extra.vup ?? f.vup, multiplier: p.extra.multiplier ?? f.multiplier, color: p.extra.color ?? f.color, selflift: p.extra.selflift ?? f.selflift, lowres: p.extra.lowres ?? f.lowres });
+    if (p.extra) Object.assign(f, { seconds: p.extra.seconds ?? f.seconds, turbo: p.extra.turbo ?? f.turbo, first: p.extra.first ?? f.first, last: p.extra.last ?? f.last, vup: p.extra.vup ?? f.vup, multiplier: p.extra.multiplier ?? f.multiplier, color: p.extra.color ?? f.color, selflift: p.extra.selflift ?? f.selflift, lowres: p.extra.lowres ?? f.lowres, sparse: p.extra.sparse ?? f.sparse, face_desc: p.extra.face_desc ?? f.face_desc });
     if (p.width && p.height) {
       // Tỉ lệ + MP gần nhất với kích thước đã chạy
       const ratio = p.width / p.height;
@@ -123,7 +131,7 @@ async function run() {
   await attempt(() => submit([{
     kind: 'video', model: f.model, ckpt: f.ckpt, prompt: f.prompt, inputs, width, height, count: f.count, size: 1, steps: f.steps, seed: f.seed,
     loras: f.loras.filter((l) => l.name).map((l) => [l.name, l.w]),
-    extra: { seconds: f.seconds, turbo: f.turbo, first: f.first, last: f.last, vup: f.vup, multiplier: f.multiplier, color: f.color, selflift: f.selflift, lowres: f.lowres },
+    extra: { seconds: f.seconds, turbo: f.turbo, first: f.first, last: f.last, vup: f.vup, multiplier: f.multiplier, color: f.color, selflift: f.selflift, lowres: f.lowres, sparse: f.sparse, face_desc: f.face_desc },
   }]));
 }
 

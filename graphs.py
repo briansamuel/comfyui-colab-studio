@@ -7,8 +7,8 @@ import re
 
 from .core import CONFIG, H3_FOLDERS, KREA_FOLDERS, QWEN_FOLDERS, ZIMAGE_FOLDERS
 from .library import (
-    HINT, OFFICIAL, face_detectors, files, first_of, gguf_files, h3_latent_upscalers, is_fasth3, krea_checkpoints,
-    node_available, node_options, official_file, prompt_node, qwen_checkpoints, resolve, text_encoders,
+    ENHANCERS, H3_SPARSE_DEFAULT, HINT, OFFICIAL, face_detectors, files, first_of, gguf_files, h3_latent_upscalers, h3_profile,
+    is_fasth3, krea_checkpoints, node_available, node_options, official_file, prompt_node, qwen_checkpoints, resolve, text_encoders,
 )
 
 
@@ -441,6 +441,44 @@ def h3_fast_model(graph, model):
     ))
 
 
+def h3_sparse_model(graph, model, sparse):
+    # Model H3 thường (không học VSA): INT8 attention + sparse không cần train (spark-attn) — FL2V 15 s nhanh ~2,9×, hình như dense
+    method, keep, start = sparse
+    model = out(graph.add("ModelAttentionBackend", model=model, attention="comfy kitchen attention"))
+    return out(graph.add(
+        "BlockSparseAttention", title=f"Sparse attention ({method} {keep:g}%)", model=model,
+        start_percent=start, end_percent=1.0, dense_blocks="", min_tokens=12288, extra_tokens=256,
+        sink_conditioning="exact_kv_and_rows", verbose=False, **{"selection": method, "selection.keep_percent": keep},
+    ))
+
+
+FACE_SYSTEM = (
+    "You write identity notes for a video model that must keep each person's face exactly as in the reference pictures. "
+    "The pictures are attached in order as <Picture 1>, <Picture 2>, ... For every picture that shows a person's face, write one "
+    "sentence that starts with that tag, e.g. '<Picture 1> keeps her exact face from the reference: ...', listing only stable "
+    "identity features you can see: face shape, eye shape and color, eyebrows, eye makeup such as winged eyeliner, nose, lip shape "
+    "and color, skin tone, moles or freckles and where they are, hair color, length and parting, earrings, piercings or glasses. "
+    "Never describe clothing, pose, expression, lighting or background. Skip pictures without a face (outfits, objects, places). "
+    "Plain English sentences only, no preamble, no list markers."
+)
+
+
+def face_description(graph, images, text):
+    # Qwen3.5 9B đọc ảnh tham chiếu → nét mặt đặc trưng chèn đầu prompt (A/B V8: giữ kẻ mắt, nốt ruồi, môi, khuyên tai)
+    enhancer = first_of(ENHANCERS, text_encoders())
+    if not enhancer or not node_available("TextGenerateV2") or not images:
+        return text
+    clip = out(graph.add("CLIPLoader", title="Qwen3.5 9B (tả mặt)", clip_name=enhancer, type="minimax", device="default"))
+    small = [out(graph.add("ImageScaleToTotalPixels", image=image, upscale_method="lanczos", megapixels=0.4, resolution_steps=1))
+             for image in images]
+    notes = text_generate(graph, clip, "Write the identity notes for the attached pictures.", FACE_SYSTEM, mt_resources(),
+                          images=small, max_length=512)
+    final = out(graph.add("StringConcatenate", string_a=notes, string_b=text, delimiter="\n"))
+    # Hiện prompt cuối trong kết quả task: sửa rồi chạy lại với “Tự tả mặt” tắt
+    graph.add("PreviewAny", title="Prompt cuối", source=final)
+    return final
+
+
 def h3_selflift(graph, task, seed, model, cond, video_vae):
     # SelfLift (comfyui-SelfLift): các bước đầu ở latent nhỏ (lowres) → phóng latent bằng upscaler H3 → các bước cuối ở cỡ thật
     extra = task["extra"]
@@ -466,11 +504,15 @@ def h3(graph, task, seed):
     # Chưa có FastH3 thì bản ref2va cũ; không có bản nào thì load_model báo thiếu đúng tên FastH3
     name = task["ckpt"] or official_file(key) or OFFICIAL[key]
     fast = not fl2v and is_fasth3(name)
+    # Checkpoint đã gộp turbo (Eros Max, FeiHou Remix): không ghép Turbo LoRA, sampler + sparse theo tác giả
+    profile = h3_profile(name)
     model = load_model(graph, name, prefer, "Checkpoint H3", key)
-    model = lora_chain(graph, model, with_turbo(task, task["loras"]), prefer)
+    model = lora_chain(graph, model, task["loras"] if profile.get("baked") else with_turbo(task, task["loras"]), prefer)
     model, text = prompt(graph, task["prompt"], seed, model, prefer)
     if fast and node_available("BlockSparseAttention"):
         model = h3_fast_model(graph, model)
+    elif not fast and extra.get("sparse", True) and node_available("BlockSparseAttention"):
+        model = h3_sparse_model(graph, model, profile.get("sparse") or H3_SPARSE_DEFAULT)
     clip = graph.add("CLIPLoader", clip_name=need("qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", text_encoders(), "text encoder H3", key),
                      type="minimax", device="default")
     # FastH3 dùng VAE int8 (nhanh, nhẹ) như workflow gốc; bản cũ dùng fp16
@@ -490,6 +532,8 @@ def h3(graph, task, seed):
         cond = graph.add("MiniMaxH3ImageToVideo", title="Prompt", clip=out(clip), vae=out(video_vae), prompt=text, **size, **images)
     else:
         images = load_images(graph, task["inputs"][:9], "Picture")
+        if extra.get("face_desc"):
+            text = face_description(graph, images, text)
         if fast:
             # Ảnh tham chiếu về ~1 MP như workflow FastH3 Omni
             images = [out(graph.add("ImageScaleToTotalPixels", image=image, upscale_method="nearest-exact", megapixels=1.0, resolution_steps=1))
@@ -502,10 +546,12 @@ def h3(graph, task, seed):
         sample = h3_selflift(graph, task, seed, model, cond, video_vae)
     else:
         guider = graph.add("BasicGuider", model=model, conditioning=out(cond, 0))
-        sigmas = graph.add("BasicScheduler", model=model, scheduler="beta" if fast else "simple", steps=task["steps"], denoise=1.0)
+        scheduler = profile.get("scheduler") or ("beta" if fast else "simple")
+        sigmas = graph.add("BasicScheduler", model=model, scheduler=scheduler, steps=task["steps"], denoise=1.0)
         sample = out(graph.add(
             "SamplerCustomAdvanced", noise=out(graph.add("RandomNoise", noise_seed=seed)), guider=out(guider),
-            sampler=out(graph.add("KSamplerSelect", sampler_name="euler" if fast else "res_multistep")), sigmas=out(sigmas),
+            sampler=out(graph.add("KSamplerSelect", sampler_name=profile.get("sampler") or ("euler" if fast else "res_multistep"))),
+            sigmas=out(sigmas),
             latent_image=out(cond, 1),
         ))
     frames = out(graph.add("VAEDecode", samples=sample, vae=out(video_vae)))
@@ -608,7 +654,6 @@ REF2VA = "minimax_h3_ref2va_pruned_int8_convrot.safetensors"
 PIKA_FLEX = "pika_h3_flex_ref2va_v1_bf16"
 MT_LORA = "minimax_h3_motion_transfer_v2.0_ref2va_fro99"
 REPAIR_LORA = "minimax_h3_lms_v1.0_repair_fro99"
-ENHANCERS = ["qwen3.5_9b_w4a8_gptq.safetensors", "qwen3.5_9b_int8_convrot.safetensors"]
 SWAP_SIGMAS = "1.0, 0.972973, 0.923077, 0.8, 0.571429, 0.333333, 0.0"
 
 

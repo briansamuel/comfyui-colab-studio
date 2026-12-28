@@ -45,6 +45,29 @@ def is_fasth3(name):
     return bool(name) and "fasth3" in name.lower().replace("_", "").replace("-", "")
 
 
+# Checkpoint H3 cộng đồng đã gộp sẵn turbo: sampler + sparse attention theo khuyến nghị tác giả, không ghép Turbo LoRA.
+# sparse = (method, keep %, start_percent). fl2v: nằm ở chế độ khung đầu/cuối · both: dùng được cả R2V lẫn khung đầu/cuối.
+H3_PROFILES = (
+    ("eros", {"label": "Eros Max · LCM + VSA 10%", "sampler": "lcm", "scheduler": "simple", "sparse": ("vsa", 10.0, 0.2),
+              "baked": True, "fl2v": True}),
+    ("feihou", {"label": "FeiHou Remix · res_multistep + spark 20%", "sampler": "res_multistep", "scheduler": "simple",
+                "sparse": ("spark-attn", 20.0, 0.0), "baked": True, "both": True}),
+)
+# Qwen3.5 9B (TextGenerateV2): viết prompt Motion Transfer, tả mặt cho R2V
+ENHANCERS = ["qwen3.5_9b_w4a8_gptq.safetensors", "qwen3.5_9b_int8_convrot.safetensors"]
+# Model H3 thường (FL2VA / Ref2VA chính thức): INT8 attention + spark 20% (benchmark V8: FL2V 15 s nhanh ~2,9×, hình như dense)
+H3_SPARSE_DEFAULT = ("spark-attn", 20.0, 0.0)
+
+
+def h3_profile(name):
+    lower = (name or "").lower()
+    for key, profile in H3_PROFILES:
+        if key in lower:
+            # Bản Ref2va của cùng dòng (vd. Eros ...ref2va...) thuộc chế độ ảnh tham chiếu
+            return dict(profile, fl2v=profile.get("fl2v", False) and "ref2v" not in lower)
+    return {}
+
+
 def node_available(class_type):
     # Studio chạy ngay trong tiến trình ComfyUI: hỏi thẳng danh sách node đã nạp
     try:
@@ -247,8 +270,12 @@ def qwen_checkpoints():
 
 def h3_checkpoints():
     # Checkpoint H3 riêng (MinimaxH3/<file>) + bản chính thức R2V / FL2V
-    found = [{"name": name, "loader": loader_of(name), "fl2v": "fl2v" in name.lower() or "flf" in name.lower(), "fast": is_fasth3(name)}
-             for name in folder_checkpoints(H3_FOLDERS, "")]
+    found = []
+    for name in folder_checkpoints(H3_FOLDERS, ""):
+        profile = h3_profile(name)
+        found.append({"name": name, "loader": loader_of(name), "fast": is_fasth3(name),
+                      "fl2v": "fl2v" in name.lower() or "flf" in name.lower() or profile.get("fl2v", False),
+                      "both": profile.get("both", False), "baked": profile.get("baked", False), "profile": profile.get("label", "")})
     unets = files("diffusion_models")
     for key in ("h3r2v", "h3fl2v"):
         default = official_file(key, unets)
@@ -294,7 +321,7 @@ def tara_status():
         "swap_nodes": node_available("LFH3SwapRoles") and node_available("LFH3VJepa2WhereMap") and node_available("LFH3LocalMassControl"),
         "jepa": node_available("TARAH3JEPAGuider") and have("taeh3.safetensors", files("vae_approx")),
         "rmbg": node_available("BiRefNetRMBG"),
-        "enhancer": first_of(["qwen3.5_9b_w4a8_gptq.safetensors", "qwen3.5_9b_int8_convrot.safetensors"], text_encoders()) or "",
+        "enhancer": first_of(ENHANCERS, text_encoders()) or "",
         "token_drop": sage_triton(),
         "ref2va": have("minimax_h3_ref2va_pruned_int8_convrot.safetensors", files("diffusion_models")),
         "pika": have("pika_h3_flex_ref2va_v1_bf16", loras),
@@ -340,7 +367,9 @@ def options_payload():
         "input_videos": input_files(VIDEO_EXTS)[:200],
         # FastH3: node SelfLift (comfyui-SelfLift) + latent upscaler H3 + BlockSparseAttention (ComfyUI gốc)
         "h3_fast": {"selflift": node_available("SelfLiftH3Sampler"), "sparse": node_available("BlockSparseAttention"),
-                    "upscalers": h3_latent_upscalers()},
+                    "upscalers": h3_latent_upscalers(),
+                    # Qwen3.5 9B đọc ảnh tham chiếu → tả nét mặt chèn đầu prompt R2V
+                    "face_desc": node_available("TextGenerateV2") and bool(first_of(ENHANCERS, text_encoders()))},
         # Face Refine: node ComfyUI-H3-FaceRefine + khoá tiếng + model dò mặt + model H3 FL2VA
         "face_refine": face_refine_status(),
         "tara": tara_status(),
